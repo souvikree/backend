@@ -17,27 +17,23 @@ import java.util.List;
 public interface SessionMapper {
 
     /**
-     * Lightweight status mapping — for polling.
-     * Maps only: sessionId, status, retryCount, language, createdAt, updatedAt.
-     * Excludes code, logs, analysis, attempts.
+     * Lightweight summary mapping — for paginated list view.
+     * Maps ONLY scalar Session columns: no executionAttempts, no aiAnalysis.
+     * Zero extra queries — no lazy loading triggered.
+     * Used by: GET /api/v1/session (list)
      */
     @Mapping(source = "id", target = "sessionId")
     SessionStatusResponse toStatusResponse(Session session);
 
     /**
-     * Full detail mapping — for the analysis/detail tab.
+     * Full detail mapping — for single session detail view.
      * Maps all fields including originalCode, originalLogs, aiAnalysis, attempts.
+     * Only call this after loading via SessionRepository.findByIdWithDetails()
+     * (JOIN FETCH) — otherwise lazy loading triggers N+1 on each collection.
+     * Used by: GET /api/v1/session/{id}, OrchestrationService, AsyncPipelineExecutor
      */
     @Mapping(source = "id", target = "sessionId")
     SessionDetailResponse toDetailResponse(Session session);
-
-    /**
-     * Alias for toDetailResponse() — keeps call sites in OrchestrationService
-     * and AsyncPipelineExecutor compiling without touching those files.
-     * Points to SessionDetailResponse, SessionResponse class is gone.
-     */
-    @Mapping(source = "id", target = "sessionId")
-    SessionDetailResponse toResponse(Session session);
 
     ExecutionAttemptResponse toExecutionResponse(ExecutionAttempt attempt);
 

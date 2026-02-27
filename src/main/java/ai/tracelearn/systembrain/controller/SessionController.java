@@ -1,7 +1,9 @@
 package ai.tracelearn.systembrain.controller;
 
 import ai.tracelearn.systembrain.domain.User;
+import ai.tracelearn.systembrain.domain.Session;
 import ai.tracelearn.systembrain.dto.*;
+import ai.tracelearn.systembrain.dto.SessionStatusResponse;
 import ai.tracelearn.systembrain.exception.ResourceNotFoundException;
 import ai.tracelearn.systembrain.mapper.SessionMapper;
 import ai.tracelearn.systembrain.repository.UserRepository;
@@ -21,17 +23,11 @@ import java.util.UUID;
 
 /**
  * Session lifecycle endpoints per the immutable API contract:
- *
- *   GET  /api/v1/session/{sessionId}          - Full session detail (code, logs, analysis)
- *   GET  /api/v1/session/{sessionId}/status   - Lightweight status for polling
- *   POST /api/v1/session/{sessionId}/retry    - Retry execution with AI-fixed code
+ *   GET  /api/v1/session/{sessionId}        - Get session state (execution, analysis, retries, status)
+ *   POST /api/v1/session/{sessionId}/retry   - Retry execution with AI-fixed code
  *   GET  /api/v1/session/{sessionId}/attempts - Get all execution attempts
  *   GET  /api/v1/session/{sessionId}/analysis - Get AI analysis for a session
- *   GET  /api/v1/session                      - List user sessions (paginated, status only)
- *
- * Polling contract:
- *   - During pipeline execution, frontend polls GET /status (lightweight, no code blob)
- *   - Once status reaches ANALYZED / COMPLETED / ERROR, fetch full detail via GET /{sessionId}
+ *   GET  /api/v1/session                      - List user sessions (paginated)
  */
 @Slf4j
 @RestController
@@ -48,8 +44,7 @@ public class SessionController {
 
     /**
      * GET /api/v1/session/{sessionId}
-     * Full session detail — returns all fields including originalCode, originalLogs,
-     * aiAnalysis, and executionAttempts.
+     * Returns: execution state, analysis result, retry count, status.
      * Fetch this once when the session reaches a terminal state (ANALYZED, COMPLETED, ERROR).
      * Do NOT poll this endpoint — use /status for polling.
      */
@@ -59,7 +54,7 @@ public class SessionController {
             @PathVariable UUID sessionId) {
 
         log.info("GET /api/v1/session/{} from user {}", sessionId, principal.getId());
-        SessionDetailResponse response = sessionService.getSessionDetail(sessionId);
+        SessionDetailResponse response = sessionService.getSessionDetailResponse(sessionId);
         return ResponseEntity.ok(ApiResponse.success(response));
     }
 
@@ -74,15 +69,17 @@ public class SessionController {
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID sessionId) {
 
-        log.info("GET /api/v1/session/{}/status from user {}", sessionId, principal.getId());
-        SessionStatusResponse response = sessionService.getSessionStatus(sessionId);
-        return ResponseEntity.ok(ApiResponse.success(response));
+        log.debug("GET /api/v1/session/{}/status from user {}", sessionId, principal.getId());
+        // Uses getSessionEntityLean — scalar columns only, no JOIN FETCH, zero collection queries
+        Session session = sessionService.getSessionEntityLean(sessionId);
+        return ResponseEntity.ok(ApiResponse.success(sessionMapper.toStatusResponse(session)));
     }
 
     /**
      * GET /api/v1/session
      * List sessions for the authenticated user with pagination.
-     * Returns lightweight SessionStatusResponse — no code blobs in list view.
+     * Returns lightweight SessionStatusResponse — no collection data.
+     * Frontend navigates to GET /session/{id} for full detail.
      */
     @GetMapping
     public ResponseEntity<ApiResponse<Page<SessionStatusResponse>>> getUserSessions(
@@ -95,20 +92,19 @@ public class SessionController {
 
     /**
      * POST /api/v1/session/{sessionId}/retry
-     * Initiates async retry — returns lightweight status immediately.
-     * Frontend polls GET /status for progress updates via WebSocket or polling.
+     * Backend increments retry counter, reuses workspace, re-runs sandbox,
+     * resends feedback to AI. Retry limit is configurable.
      */
     @PostMapping("/{sessionId}/retry")
-    public ResponseEntity<ApiResponse<SessionStatusResponse>> retryExecution(
+    public ResponseEntity<ApiResponse<SessionDetailResponse>> retryExecution(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable UUID sessionId) {
 
         User user = resolveUser(principal);
         log.info("POST /api/v1/session/{}/retry from user {}", sessionId, user.getId());
 
-        orchestrationService.retryExecution(sessionId, user);
-        SessionStatusResponse response = sessionService.getSessionStatus(sessionId);
-        return ResponseEntity.ok(ApiResponse.success(response, "Retry initiated"));
+        SessionDetailResponse response = orchestrationService.retryExecution(sessionId, user);
+        return ResponseEntity.ok(ApiResponse.success(response, "Retry executed"));
     }
 
     /**
@@ -138,15 +134,13 @@ public class SessionController {
             @PathVariable UUID sessionId) {
 
         AiAnalysisResponse analysis = analysisService.getAnalysis(sessionId)
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Analysis", "sessionId", sessionId.toString()));
+                .orElseThrow(() -> new ResourceNotFoundException("Analysis", "sessionId", sessionId.toString()));
 
         return ResponseEntity.ok(ApiResponse.success(analysis));
     }
 
     private User resolveUser(UserPrincipal principal) {
         return userRepository.findById(principal.getId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "User", "id", principal.getId().toString()));
+                .orElseThrow(() -> new ResourceNotFoundException("User", "id", principal.getId().toString()));
     }
 }

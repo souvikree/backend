@@ -19,7 +19,7 @@ public class RoadmapResponse {
     private long completedSessions;
     private List<ConceptMetric> knowledgeGapAnalysis;
     private List<RecommendedTopic> recommendedTopics;
-    private List<String> learningPriorities;
+    private String learningPriorities;
 
     @Data
     @Builder

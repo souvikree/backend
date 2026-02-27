@@ -9,6 +9,7 @@ import ai.tracelearn.systembrain.exception.BadRequestException;
 import ai.tracelearn.systembrain.exception.ResourceNotFoundException;
 import ai.tracelearn.systembrain.repository.UserRepository;
 import ai.tracelearn.systembrain.security.UserPrincipal;
+import ai.tracelearn.systembrain.service.AnalyzeRateLimiter;
 import ai.tracelearn.systembrain.service.OrchestrationService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +53,7 @@ public class AnalyzeController {
     private final OrchestrationService orchestrationService;
     private final UserRepository userRepository;
     private final AppProperties appProperties;
+    private final AnalyzeRateLimiter rateLimiter;
 
     // ── multipart/form-data endpoint (primary — used by frontend) ───────────
 
@@ -63,6 +65,9 @@ public class AnalyzeController {
             @RequestParam("language") String language) {
 
         User user = resolveUser(principal);
+
+        // ── Rate limit check (throws 429 if exceeded) ────────────────────────
+        rateLimiter.checkLimit(user.getId());
 
         // ── Validate language ────────────────────────────────────────────────
         String normalizedLanguage = language.trim().toLowerCase();
@@ -132,6 +137,9 @@ public class AnalyzeController {
             @RequestBody AnalyzeRequest request) {
 
         User user = resolveUser(principal);
+
+        // ── Rate limit check (throws 429 if exceeded) ────────────────────────
+        rateLimiter.checkLimit(user.getId());
 
         // ── Validate ─────────────────────────────────────────────────────────
         if (request.getCode() == null || request.getCode().isBlank()) {
